@@ -39,3 +39,8 @@ AWS公式情報をベースに作成した、バックアップ設計・セキ�
 調査基準日：2026-11-20
 
 - [サイバー攻撃トレンドの変遷と2027〜2028年の脅威予測](security/cyberattack-trends-xaas-2026-11-20.md) — 2020〜2026年の歴史、SaaS攻撃、IDaaS・iPaaS・CI/CD・AIaaS・バックアップ管理面への波及、推奨対策、一次資料18件
+
+## AWS Backup クロスアカウント二次バックアップ事前調査
+
+- [プロンプト（全文コピー対応ページ）](aws-backup-copy-survey/index.html)
+- [Markdown原文](aws-backup-copy-survey/prompt.md)

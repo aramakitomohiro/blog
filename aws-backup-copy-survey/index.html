@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="AWS Backupのクロスアカウント二次バックアップ事前調査用プロンプト"><title>AWS Backup クロスアカウント二次バックアップ事前調査</title>
+<style>
+:root{--bg:#f6f8fa;--panel:#fff;--text:#1f2328;--line:#d0d7de;--link:#0969da;--aws:#232f3e;--orange:#ff9900}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP",Arial,sans-serif;line-height:1.7}header{background:linear-gradient(135deg,var(--aws),#37475a);color:white;border-bottom:4px solid var(--orange);padding:24px 20px}header a{color:#fff}header h1{font-size:clamp(1.45rem,4vw,2rem);line-height:1.4;margin:12px 0 0}.wrap{max-width:980px;margin:auto}main{max-width:980px;margin:24px auto;padding:0 16px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:clamp(15px,4vw,28px)}.toolbar{position:sticky;top:0;z-index:1;background:var(--panel);padding:12px 0;display:flex;align-items:center;flex-wrap:wrap;gap:10px;border-bottom:1px solid var(--line)}button,.button{cursor:pointer;display:inline-block;border:1px solid var(--aws);border-radius:8px;padding:11px 18px;font-size:1rem;font-weight:600;text-decoration:none;background:var(--aws);color:white}.button.alt{background:white;color:var(--aws)}button:focus-visible,a:focus-visible{outline:3px solid var(--orange);outline-offset:3px}#status{font-size:.9rem;color:#176b35}pre{margin:16px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.95rem;line-height:1.85;}footer{max-width:980px;margin:16px auto 40px;padding:0 16px;color:#59636e;font-size:.9rem}
+</style></head><body>
+<header><div class="wrap"><a href="../">← AWS Technical Research</a><h1>AWS Backup クロスアカウント二次バックアップ事前調査</h1></div></header>
+<main><div class="panel"><p>リソース割り当てを起点とする事前調査・Pythonスクリプト・Excel集計向けプロンプト。以下の全文をコピーして利用できます。</p><div class="toolbar"><button id="copy" type="button">全文コピー</button><a href="prompt.md" class="button alt">Markdown原文</a><span id="status" role="status" aria-live="polite"></span></div><pre id="prompt"># AWS Backup クロスアカウント二次バックアップ事前調査
+
+## 1. 背景・目的
+
+AWS Backupで取得している定期バックアップについて、ランサムウェア対策としてクロスアカウント二次バックアップの導入を検討する。
+
+バックアップ対象リソースを調査し、直接クロスアカウントコピーが可能か、または中間Vaultを経由したCMKによる再暗号化が必要かを判定したい。
+
+本調査は将来のバックアップ構成を検討するための事前調査であり、過去のバックアップジョブの実行状況を調査するものではない。
+
+## 2. 想定環境および前提条件
+
+- 対象：EC2、RDS、Aurora、S3、Redshift
+- Redshiftはプロビジョニングクラスター
+- RDSマルチAZ DBクラスターは対象外
+- 継続的バックアップは使用しない
+- 定期スナップショット方式を継続する
+- 同一リージョン内でのクロスアカウントコピーを想定する
+- EC2、RDS、Auroraはシステム単位でバックアッププランを構成する想定
+- S3、Redshiftは専用バックアッププランを使用する想定
+- PythonスクリプトをAWS CloudShellで実行する
+- 調査は読み取り専用とし、AWSリソースの変更やバックアップジョブの実行は行わない
+
+## 3. 調査方式
+
+AWS Backupのバックアッププランおよびリソース割り当てを起点として、現在のバックアップ対象リソースを特定すること。
+
+以下の順序で情報を取得すること。
+
+1. バックアッププランの取得
+2. バックアップルールの取得
+3. リソース割り当て条件の取得
+4. ARN指定、タグ条件、ワイルドカード指定、除外条件等を評価し、実際の対象リソースを特定
+5. 各サービスのAPIからリソース設定情報を取得
+6. Backup Vaultの設定情報を取得
+7. KMSキーの情報を取得
+8. CSV形式で出力
+
+バックアップジョブの実行履歴を調査対象の特定に使用しないこと。
+
+実際の復旧ポイントは原則として取得対象外とし、現行設定だけでは判定できない項目がある場合に限り、追加確認事項として整理すること。
+
+## 4. 取得情報
+
+### 共通情報
+
+- 取得日時
+- AWSアカウントID
+- リージョン
+- リソース種別
+- リソース名
+- リソースID
+- リソースARN
+- バックアッププラン名・ID
+- バックアップルール名・ID
+- リソース割り当て名・ID
+- リソース割り当て条件
+- バックアップ保持期間
+- Backup Vault名
+- Backup Vault ARN
+- IAMロールARN
+- 情報取得結果
+- エラー内容
+
+### 暗号化関連情報
+
+- 元リソースの暗号化有無
+- 元リソースの暗号化方式
+- 元リソースのKMSキーARN
+- 元リソースのKMSキー種別
+- KMSキーの状態
+- KMSキーの所有アカウント
+- Backup VaultのKMSキーARN
+- Backup VaultのKMSキー種別
+
+キー種別は以下の区分で管理すること。
+
+- CUSTOMER_MANAGED
+- AWS_MANAGED
+- AWS_OWNED
+- UNENCRYPTED
+- MIXED
+- UNKNOWN
+- NOT_APPLICABLE
+
+KMSキーARNが存在する場合は、原則としてDescribeKeyのKeyManager等を利用してキー種別を判定すること。キーARNの有無のみで暗号化状態を判定しないこと。
+
+### リソース固有情報
+
+EC2：
+
+- AMI ID
+- Marketplace製品コード
+- 全EBSボリュームのID
+- EBSボリュームごとの暗号化有無
+- EBSボリュームごとのKMSキーARNおよびキー種別
+
+RDS：
+
+- DBインスタンス識別子
+- DBエンジン
+- ストレージ暗号化方式
+- オプショングループ
+- TDE等の永続・固定オプションの有無
+
+Aurora：
+
+- DBクラスター識別子
+- DBエンジン
+- ストレージ暗号化方式
+
+S3：
+
+- バケット名
+- バケット種別
+- バージョニング設定
+- デフォルト暗号化方式
+
+Redshift：
+
+- クラスター識別子
+- クラスター種別
+- 暗号化方式
+
+その他、クロスアカウントコピーの実現可否に直接影響する取得項目がある場合は、追加理由を明示したうえで提案すること。
+
+## 5. 判定区分
+
+以下の5区分を使用すること。
+
+1. 直接コピー可能候補
+2. 中間Vault必要候補
+3. 個別対応
+4. コピー非対応
+5. 判定不能
+
+判定は以下を考慮すること。
+
+- EC2、RDS、Auroraは元リソースの暗号化方式を考慮する
+- EC2は全EBSボリュームの暗号化状態を考慮する
+- S3はAWS Backupによる独立した暗号化方式を考慮する
+- AWSマネージドキーとAWS所有キーを区別する
+- RedshiftはAWS Backupによるクロスアカウントコピー非対応として扱う
+- 非暗号化リソースはサービス固有の仕様と二次バックアップの暗号化要件を踏まえて判定する
+- Marketplace製品コードやRDSのTDE等の固有制約を考慮する
+- KMSキーやリソース情報を取得できない場合は判定不能とする
+- 中間Vaultによる再暗号化の実現可否は、同一リージョン内での対応状況を確認する
+- 未検証の構成を実現可能と断定しない
+
+なお、CMKを使用している場合でも、キーポリシー、IAM、Organizations、コピー先Vault等の要件が存在するため、事前調査段階では候補として判定すること。
+
+## 6. Excelの構成
+
+Excelは以下の3シートで構成すること。
+
+### Sheet1：サマリ
+
+以下の単位で集計する。
+
+- リソース種別
+- バックアッププラン
+- バックアップ対象リソース数
+- 直接コピー可能候補数
+- 中間Vault必要候補数
+- 個別対応数
+- コピー非対応数
+- 判定不能数
+
+特に、同一バックアッププラン内に直接コピー対象と中間Vault経由対象が混在しているかを確認できるようにすること。
+
+### Sheet2：詳細・判定結果
+
+Sheet3の取得情報をExcel関数で参照し、リソース単位の調査結果を表示すること。
+
+最低限、以下を表示する。
+
+- リソース識別情報
+- バックアッププラン
+- 暗号化状態
+- KMSキー種別
+- リソース固有の制約
+- 中間Vaultの要否
+- 判定結果
+- 判定理由
+- 追加確認事項
+
+判定結果はExcel関数で算出し、手入力を必要としない構成とすること。
+
+EC2に複数のEBSボリュームが存在する場合や、同一リソースが複数のバックアッププランに割り当てられている場合は、集計時の重複カウントに注意すること。
+
+### Sheet3：スクリプト取得結果
+
+Pythonスクリプトが出力したCSVを貼り付けるためのシートとすること。
+
+原則として取得値を格納し、業務上のコピー可否判定はSheet2のExcel関数で実施すること。
+
+CSVを貼り替えることでSheet1およびSheet2が自動更新される構成とすること。
+
+## 7. スクリプト要件
+
+- Pythonおよびboto3を使用
+- AWS CloudShellで実行可能
+- AWS APIのページネーションに対応
+- APIエラー、権限不足、リソース消失等への例外処理を実装
+- 一部の取得失敗によって全体の処理を停止させない
+- 情報取得失敗を正常取得と区別する
+- 同一KMSキー等の重複API呼び出しを抑制
+- CSV形式で出力
+- Excelで開けるUTF-8 BOM付きとする
+- 読み取り専用APIのみ使用
+- スクリプトの処理内容と必要IAM権限を明示
+
+タグ条件や除外条件を正確に評価できない場合、対象外と断定せず、判定不能として記録すること。
+
+## 8. 成果物
+
+以下を作成すること。
+
+1. 調査方式および処理フロー
+2. 取得項目一覧
+3. 使用するAWS API一覧
+4. 必要IAM権限一覧
+5. Pythonスクリプト
+6. CSV出力サンプル
+7. Excelの3シートの構成および使用関数
+8. 判定ロジック一覧
+9. テストケース
+10. 制約事項および追加確認事項
+
+## 9. 情報の根拠
+
+AWS公式ドキュメント、AWS公式ブログ、AWS公式re:Postを使用すること。
+
+AWS Backupの公式仕様と、各サービスの標準バックアップ機能の仕様を混同しないこと。
+
+また、仕様が明確でない場合は推測で断定せず、追加検証事項として記載すること。
+
+実装に着手する前に、取得項目、調査方式、判定ロジックおよびExcelのデータ構造に矛盾がないか確認すること。</pre></div></main>
+<footer>2026-12-22 / 公開用の汎用プロンプト。実環境固有の情報は含みません。</footer>
+<script>
+const promptText=document.getElementById('prompt'); const status=document.getElementById('status');
+document.getElementById('copy').addEventListener('click',async()=>{const text=promptText.textContent;try{if(!navigator.clipboard||!navigator.clipboard.writeText)throw new Error('clipboard unavailable');await navigator.clipboard.writeText(text);status.textContent='全文をコピーしました';}catch(e){const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}ta.remove();if(ok){status.textContent='全文をコピーしました';}else{const range=document.createRange();range.selectNodeContents(promptText);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);status.textContent='全文を選択しました。端末のコピー機能をご利用ください。';}}});
+</script></body></html>
